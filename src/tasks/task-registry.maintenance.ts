@@ -849,14 +849,23 @@ export type ActiveTaskRestartBlocker = {
 export function getInspectableActiveTaskRestartBlockers(): ActiveTaskRestartBlocker[] {
   return reconcileInspectableTasks()
     .filter((task) => task.status === "queued" || task.status === "running")
-    .map((task) => ({
-      taskId: task.taskId,
-      status: task.status as Extract<TaskStatus, "queued" | "running">,
-      runtime: task.runtime,
-      ...(task.runId ? { runId: task.runId } : {}),
-      ...(task.label ? { label: task.label } : {}),
-      ...(task.task ? { title: task.task } : {}),
-    }));
+    .map((task) => {
+      const blocker: ActiveTaskRestartBlocker = {
+        taskId: task.taskId,
+        status: task.status as Extract<TaskStatus, "queued" | "running">,
+        runtime: task.runtime,
+      };
+      if (task.runId) {
+        blocker.runId = task.runId;
+      }
+      if (task.label) {
+        blocker.label = task.label;
+      }
+      if (task.task) {
+        blocker.title = task.task;
+      }
+      return blocker;
+    });
 }
 
 export function getInspectableTaskRegistrySummary(): TaskRegistrySummary {
