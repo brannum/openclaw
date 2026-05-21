@@ -72,6 +72,9 @@ import kotlinx.serialization.json.buildJsonObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
+private const val CHAT_SEND_RUN_TIMEOUT_MS = 30_000L
+private const val CHAT_SEND_RPC_TIMEOUT_MS = CHAT_SEND_RUN_TIMEOUT_MS + 10_000L
+
 class NodeRuntime(
   context: Context,
   val prefs: SecurePrefs = SecurePrefs(context.applicationContext),
@@ -474,11 +477,24 @@ class NodeRuntime(
             put("sessionKey", JsonPrimitive(resolveMainSessionKey()))
             put("message", JsonPrimitive(message))
             put("thinking", JsonPrimitive(chatThinkingLevel.value))
-            put("timeoutMs", JsonPrimitive(30_000))
+            put("timeoutMs", JsonPrimitive(CHAT_SEND_RUN_TIMEOUT_MS))
             put("idempotencyKey", JsonPrimitive(idempotencyKey))
           }
-        val response = operatorSession.request("chat.send", params.toString())
-        parseChatSendRunId(response) ?: idempotencyKey
+        try {
+          val response =
+            operatorSession.request(
+              "chat.send",
+              params.toString(),
+              timeoutMs = CHAT_SEND_RPC_TIMEOUT_MS,
+            )
+          parseChatSendRunId(response) ?: idempotencyKey
+        } catch (err: Throwable) {
+          if (err.isRequestTimeout()) {
+            idempotencyKey
+          } else {
+            throw err
+          }
+        }
       },
       speakAssistantReply = { text ->
         // Voice-tab replies should speak through the dedicated reply speaker.
@@ -1460,6 +1476,8 @@ class NodeRuntime(
       null
     }
   }
+
+  private fun Throwable.isRequestTimeout(): Boolean = message?.contains("request timeout", ignoreCase = true) == true
 
   private fun parseTalkSessionId(response: String): String {
     val root = json.parseToJsonElement(response).asObjectOrNull()
