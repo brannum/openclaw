@@ -19,6 +19,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+private const val CHAT_SEND_RUN_TIMEOUT_MS = 30_000L
+private const val CHAT_SEND_RPC_TIMEOUT_MS = CHAT_SEND_RUN_TIMEOUT_MS + 10_000L
+
 class ChatController(
   private val scope: CoroutineScope,
   private val session: GatewaySession,
@@ -236,7 +239,7 @@ class ChatController(
           put("sessionKey", JsonPrimitive(sessionKey))
           put("message", JsonPrimitive(text))
           put("thinking", JsonPrimitive(thinking))
-          put("timeoutMs", JsonPrimitive(30_000))
+          put("timeoutMs", JsonPrimitive(CHAT_SEND_RUN_TIMEOUT_MS))
           put("idempotencyKey", JsonPrimitive(runId))
           if (attachments.isNotEmpty()) {
             put(
@@ -254,7 +257,12 @@ class ChatController(
             )
           }
         }
-      val res = session.request("chat.send", params.toString())
+      val res =
+        session.request(
+          "chat.send",
+          params.toString(),
+          timeoutMs = CHAT_SEND_RPC_TIMEOUT_MS,
+        )
       val actualRunId = parseRunId(res) ?: runId
       if (actualRunId != runId) {
         optimisticMessagesByRunId[actualRunId] = optimisticMessagesByRunId.remove(runId) ?: optimisticMessage
@@ -267,6 +275,9 @@ class ChatController(
       }
       true
     } catch (err: Throwable) {
+      if (err.isRequestTimeout()) {
+        return true
+      }
       clearPendingRun(runId)
       removeOptimisticMessage(runId)
       _errorText.value = err.message
@@ -628,6 +639,8 @@ class ChatController(
       "high" -> "high"
       else -> "off"
     }
+
+  private fun Throwable.isRequestTimeout(): Boolean = message?.contains("request timeout", ignoreCase = true) == true
 }
 
 internal fun isCurrentHistoryLoad(
