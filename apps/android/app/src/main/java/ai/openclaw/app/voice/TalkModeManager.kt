@@ -109,6 +109,8 @@ class TalkModeManager internal constructor(
     private const val realtimeSampleRateHz = 24_000
     private const val realtimeAudioFrameMs = 100
     private const val listenWatchdogMs = 12_000L
+    private const val chatSendRunTimeoutMs = 30_000L
+    private const val chatSendRpcTimeoutMs = chatSendRunTimeoutMs + 10_000L
     private const val chatFinalWaitMs = 45_000L
     private const val maxCachedRunCompletions = 128
     private const val maxConversationEntries = 40
@@ -168,6 +170,7 @@ class TalkModeManager internal constructor(
   @Volatile private var realtimeSessionId: String? = null
   private var realtimeCaptureJob: Job? = null
   private var realtimeAppendJob: Job? = null
+
   // Realtime tool calls can complete before their chat final arrives; cache by call/run id until both sides meet.
   private val realtimeToolRuns = LinkedHashMap<String, RealtimeToolRun>()
   private val pendingRealtimeToolCalls = LinkedHashSet<String>()
@@ -1686,21 +1689,31 @@ class TalkModeManager internal constructor(
         put("sessionKey", JsonPrimitive(mainSessionKey.ifBlank { "main" }))
         put("message", JsonPrimitive(message))
         put("thinking", JsonPrimitive("low"))
-        put("timeoutMs", JsonPrimitive(30_000))
+        put("timeoutMs", JsonPrimitive(chatSendRunTimeoutMs))
         put("idempotencyKey", JsonPrimitive(runId))
       }
     try {
-      val res = session.request("chat.send", params.toString())
+      val res =
+        session.request(
+          "chat.send",
+          params.toString(),
+          timeoutMs = chatSendRpcTimeoutMs,
+        )
       val parsed = parseRunId(res) ?: runId
       if (parsed != runId) {
         pendingRunId = parsed
       }
       return parsed
     } catch (err: Throwable) {
+      if (err.isRequestTimeout()) {
+        return runId
+      }
       clearPendingRun(runId)
       throw err
     }
   }
+
+  private fun Throwable.isRequestTimeout(): Boolean = message?.contains("request timeout", ignoreCase = true) == true
 
   internal suspend fun waitForChatFinal(runId: String): Boolean {
     consumeRunCompletion(runId)?.let { return it }
